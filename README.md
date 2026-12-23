@@ -8,6 +8,7 @@
 
 ## Documentation
 
+- [راهنمای نصب روی مانجارو](docs/INSTALL_MANJARO.fa.md) — نصب کتابخانهٔ پایتون و Xray-core.
 - [API reference and operating guide](docs/API_REFERENCE.md) — classes, parameters, supported URI formats, lifecycle, retries, ranking, troubleshooting.
 - [AI-agent instructions](docs/AI_AGENT_GUIDE.md) — safety invariants and a required workflow for coding agents.
 - [Repository agent rules](AGENTS.md) — concise instructions for any agent working in this repository.
@@ -104,7 +105,7 @@ finally:
     session.close()
 ```
 
-The subscription endpoint must return newline-separated `vless://` / `vmess://` links or a Base64-encoded list of those links. The implementation reads at most 2 MB and considers the first 200 URI lines. Unsupported or malformed entries are skipped; if none remain, startup raises `ProxyError`.
+The subscription endpoint must return newline-separated `vless://` / `vmess://` links or a Base64-encoded list of those links. The implementation reads at most 2 MB and considers the first 200 URI lines. Unsupported or malformed entries, duplicate links, and VLESS links with no TLS/REALITY security on a public IP are skipped; skipped-node counts are reported as a Python warning. Skipping incompatible and duplicate entries also avoids unnecessary observatory probes. Other Xray-specific configuration errors may still prevent startup; if no usable nodes remain, startup raises `ProxyError`.
 
 The default probe URL is `https://www.youtube.com/generate_204`. It may be blocked or slow on some networks. Set a reachable HTTP(S) endpoint explicitly or use `XRAY_PROXY_PROBE_URL`:
 

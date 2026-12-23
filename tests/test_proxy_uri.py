@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from io import BytesIO
 from urllib.parse import quote
 
 import pytest
@@ -55,3 +56,61 @@ def test_public_api_exports_all_proxy_modes():
     assert XrayProxy is not None
     assert SubscriptionProxy is not None
     assert SubscriptionFailoverSession is not None
+
+
+def test_subscription_skips_incompatible_public_ip_and_deduplicates(monkeypatch, tmp_path):
+    uris = [
+        "vless://11111111-1111-4111-8111-111111111111@8.8.8.8:443?security=none",
+        "vless://11111111-1111-4111-8111-111111111111@private.example:443?security=none",
+        "vless://11111111-1111-4111-8111-111111111111@private.example:443?security=none",
+        "vless://11111111-1111-4111-8111-111111111111@secure.example:443?security=tls",
+        "vless://11111111-1111-4111-8111-111111111111@10.0.0.2:443?security=none",
+    ]
+
+    class Response(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: Response("\n".join(uris).encode()),
+    )
+    proxy = SubscriptionProxy(
+        "https://provider.example/sub",
+        ranking_file=str(tmp_path / "ranking.json"),
+    )
+
+    with pytest.warns(UserWarning, match="1 incompatible VLESS node"):
+        nodes = proxy._download_nodes()
+
+    assert [node["settings"]["vnext"][0]["address"] for node in nodes] == [
+        "private.example",
+        "secure.example",
+        "10.0.0.2",
+    ]
+
+
+def test_subscription_errors_when_all_nodes_are_incompatible(monkeypatch, tmp_path):
+    uri = "vless://11111111-1111-4111-8111-111111111111@8.8.8.8:443?security=none"
+
+    class Response(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: Response(uri.encode()),
+    )
+    proxy = SubscriptionProxy(
+        "https://provider.example/sub",
+        ranking_file=str(tmp_path / "ranking.json"),
+    )
+
+    with pytest.raises(ProxyError, match="همهٔ لینک‌های VLESS"):
+        proxy._download_nodes()

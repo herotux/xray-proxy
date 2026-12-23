@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import socket
 import subprocess
 import tempfile
 import time
+import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -181,6 +183,21 @@ def parse_proxy_uri(uri: str) -> dict:
             spider_x=_first(params, "spx", "") or _first(params, "spiderX", ""),
         ),
     }
+
+
+def _is_incompatible_vless_outbound(outbound: dict) -> bool:
+    """Detect VLESS configs Xray rejects for public IPs without transport encryption."""
+    if outbound.get("protocol") != "vless":
+        return False
+    stream = outbound.get("streamSettings", {})
+    if stream.get("security") != "none":
+        return False
+    try:
+        address = outbound["settings"]["vnext"][0]["address"]
+        ip = ipaddress.ip_address(address)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+    return not ip.is_private
 
 
 class XrayProxy:
@@ -378,19 +395,42 @@ class SubscriptionProxy:
             raise ProxyError("در لینک اشتراک، لینک VLESS یا VMess قابل پشتیبانی پیدا نشد.")
         nodes = []
         errors = []
+        seen_fingerprints = set()
+        skipped_incompatible = 0
+        skipped_duplicates = 0
         ranked = self._load_ranking()
         for uri in uris[:200]:
             try:
                 outbound = parse_proxy_uri(uri)
                 fingerprint = hashlib.sha256(uri.encode("utf-8")).hexdigest()
+                if fingerprint in seen_fingerprints:
+                    skipped_duplicates += 1
+                    continue
+                seen_fingerprints.add(fingerprint)
+                if _is_incompatible_vless_outbound(outbound):
+                    skipped_incompatible += 1
+                    continue
                 outbound["_shahvani_fingerprint"] = fingerprint
                 outbound["_shahvani_uri"] = uri
                 nodes.append(outbound)
             except Exception as exc:
                 errors.append(str(exc))
         if not nodes:
+            if skipped_incompatible:
+                raise ProxyError(
+                    "همهٔ لینک‌های VLESS قابل‌خواندن، آدرس IP عمومی و بدون TLS یا رمزنگاری دارند؛ "
+                    "Xray آن‌ها را نمی‌پذیرد. از ارائه‌دهنده نود سازگار بگیرید."
+                )
             detail = errors[0] if errors else "فرمت اشتراک ناشناخته است."
             raise ProxyError(f"هیچ کانفیگ قابل استفاده‌ای پیدا نشد: {detail}")
+        if skipped_incompatible or skipped_duplicates:
+            warnings.warn(
+                "SubscriptionProxy skipped "
+                f"{skipped_incompatible} incompatible VLESS node(s) and "
+                f"{skipped_duplicates} duplicate node(s).",
+                UserWarning,
+                stacklevel=2,
+            )
         # Put previously measured, working nodes first. Xray still uses leastPing
         # observations at runtime; this ordering is a stable tie-breaker/cache.
         if ranked:
