@@ -61,6 +61,7 @@ def test_public_api_exports_all_proxy_modes():
 def test_subscription_skips_incompatible_public_ip_and_deduplicates(monkeypatch, tmp_path):
     uris = [
         "vless://11111111-1111-4111-8111-111111111111@8.8.8.8:443?security=none",
+        "vless://11111111-1111-4111-8111-111111111111@192.0.0.8:443?security=none",
         "vless://11111111-1111-4111-8111-111111111111@private.example:443?security=none",
         "vless://11111111-1111-4111-8111-111111111111@private.example:443?security=none",
         "vless://11111111-1111-4111-8111-111111111111@secure.example:443?security=tls",
@@ -83,7 +84,7 @@ def test_subscription_skips_incompatible_public_ip_and_deduplicates(monkeypatch,
         ranking_file=str(tmp_path / "ranking.json"),
     )
 
-    with pytest.warns(UserWarning, match="1 incompatible VLESS node"):
+    with pytest.warns(UserWarning, match="2 incompatible VLESS node"):
         nodes = proxy._download_nodes()
 
     assert [node["settings"]["vnext"][0]["address"] for node in nodes] == [

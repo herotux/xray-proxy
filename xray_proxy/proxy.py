@@ -19,6 +19,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 
+_XRAY_PRIVATE_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
 class ProxyError(RuntimeError):
     """Raised when a proxy URI is unsupported or Xray cannot start."""
 
@@ -197,7 +205,8 @@ def _is_incompatible_vless_outbound(outbound: dict) -> bool:
         ip = ipaddress.ip_address(address)
     except (KeyError, IndexError, TypeError, ValueError):
         return False
-    return not ip.is_private
+    return not any(ip.version == network.version and ip in network
+                   for network in _XRAY_PRIVATE_NETWORKS)
 
 
 class XrayProxy:
