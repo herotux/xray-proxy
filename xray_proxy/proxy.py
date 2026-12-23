@@ -10,6 +10,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -207,6 +208,13 @@ def _is_incompatible_vless_outbound(outbound: dict) -> bool:
         return False
     return not any(ip.version == network.version and ip in network
                    for network in _XRAY_PRIVATE_NETWORKS)
+
+
+def _xray_rejected_vless_tag(message: str) -> str | None:
+    if "vless without TLS or other encryption is prohibited" not in message:
+        return None
+    match = re.search(r"failed to build outbound config with tag (sub-\d+)", message)
+    return match.group(1) if match else None
 
 
 class XrayProxy:
@@ -522,6 +530,52 @@ class SubscriptionProxy:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 message = self._read_log()
+                rejected_tag = _xray_rejected_vless_tag(message)
+                if rejected_tag:
+                    accepted_nodes = [
+                        node for node in self.nodes if node["tag"] != rejected_tag
+                    ]
+                    if len(accepted_nodes) == len(self.nodes):
+                        self.stop()
+                        raise ProxyError(
+                            "Xray rejected a VLESS node, but its outbound tag was not found."
+                        )
+                    if not accepted_nodes:
+                        self.stop()
+                        raise ProxyError(
+                            "Xray rejected every remaining VLESS node without TLS or "
+                            "other encryption. Use a subscription with compatible nodes."
+                        )
+                    warnings.warn(
+                        f"Xray rejected incompatible VLESS node {rejected_tag}; "
+                        "retrying with the remaining nodes.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    self.nodes = accepted_nodes
+                    selector = [node["tag"] for node in accepted_nodes]
+                    config["outbounds"] = accepted_nodes + [
+                        {"tag": "direct", "protocol": "freedom"},
+                        {"tag": "blocked", "protocol": "blackhole"},
+                    ]
+                    config["observatory"]["subjectSelector"] = selector
+                    config["routing"]["balancers"][0]["selector"] = selector
+                    with open(self._config_path, "w", encoding="utf-8") as handle:
+                        json.dump(config, handle, ensure_ascii=False)
+                    self._log_handle.seek(0)
+                    self._log_handle.truncate()
+                    try:
+                        self.process = subprocess.Popen(
+                            [self.xray_path, "run", "-c", self._config_path],
+                            stdin=subprocess.DEVNULL, stdout=self._log_handle,
+                            stderr=self._log_handle,
+                        )
+                    except OSError as exc:
+                        self.stop()
+                        raise ProxyError(
+                            f"اجرای Xray ناموفق بود: {self.xray_path}"
+                        ) from exc
+                    continue
                 self.stop()
                 raise ProxyError("Xray اجرا نشد. گزارش: " + (message or "بدون جزئیات"))
             try:

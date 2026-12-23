@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 import json
 from io import BytesIO
 from urllib.parse import quote
@@ -8,6 +9,7 @@ from urllib.parse import quote
 import pytest
 
 from xray_proxy import ProxyError, SubscriptionFailoverSession, SubscriptionProxy, XrayProxy, parse_proxy_uri
+from xray_proxy.proxy import _xray_rejected_vless_tag
 
 
 def test_parse_vless_tls_websocket():
@@ -115,3 +117,67 @@ def test_subscription_errors_when_all_nodes_are_incompatible(monkeypatch, tmp_pa
 
     with pytest.raises(ProxyError, match="همهٔ لینک‌های VLESS"):
         proxy._download_nodes()
+
+
+def test_xray_rejected_vless_tag_is_detected_only_for_known_policy_error():
+    message = (
+        "failed to build outbound config with tag sub-70 > "
+        "vless without TLS or other encryption is prohibited"
+    )
+    assert _xray_rejected_vless_tag(message) == "sub-70"
+    assert _xray_rejected_vless_tag("failed to build outbound config with tag sub-70") is None
+
+
+def test_subscription_retries_without_xray_rejected_node(monkeypatch, tmp_path):
+    proxy = SubscriptionProxy(
+        "https://provider.example/sub",
+        probe_warmup=0,
+        ranking_file=str(tmp_path / "ranking.json"),
+    )
+    nodes = [
+        {"tag": "sub-1", "protocol": "vless"},
+        {"tag": "sub-2", "protocol": "vless"},
+    ]
+    proxy._download_nodes = lambda: nodes
+    proxy.nodes = nodes
+
+    class Process:
+        def __init__(self, running):
+            self.running = running
+            self.returncode = None if running else 1
+
+        def poll(self):
+            return None if self.running else self.returncode
+
+        def terminate(self):
+            self.running = False
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.terminate()
+
+    calls = 0
+
+    def fake_popen(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            kwargs["stdout"].write(
+                b"failed to build outbound config with tag sub-2 > "
+                b"vless without TLS or other encryption is prohibited"
+            )
+            return Process(running=False)
+        return Process(running=True)
+
+    monkeypatch.setattr("xray_proxy.proxy.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("xray_proxy.proxy.socket.create_connection", lambda *a, **k: nullcontext())
+
+    with pytest.warns(UserWarning, match="Xray rejected incompatible VLESS node sub-2"):
+        proxy.start()
+
+    assert calls == 2
+    assert [node["tag"] for node in proxy.nodes] == ["sub-1"]
+    proxy.stop()

@@ -112,6 +112,7 @@ SubscriptionProxy(
 - The response read is capped at 2,000,000 bytes.
 - Supported content is newline-separated VLESS/VMess URIs or a Base64-encoded list.
 - The first 200 supported URI lines are considered. Invalid/unsupported entries, duplicate URIs, and VLESS links with no TLS/REALITY security on a public IP are skipped. A Python warning reports counts of incompatible and duplicate nodes; filtering these entries also avoids unnecessary observatory probes.
+- If Xray reports its specific “VLESS without TLS or other encryption” error for a remaining tagged outbound, startup removes that node and retries with the remaining nodes. A warning identifies the removed tag.
 - If all parsed entries are VLESS links with no transport encryption on public IP addresses, loading raises `ProxyError` with an actionable explanation. This filter handles a known Xray rejection, but other Xray-specific configuration errors can still prevent startup.
 - The subscription endpoint should be an HTTPS URL controlled by a trusted provider.
 
