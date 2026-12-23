@@ -165,6 +165,7 @@ def test_subscription_retries_without_xray_rejected_node(monkeypatch, tmp_path):
         nonlocal calls
         calls += 1
         if calls == 1:
+            kwargs["stdout"].write(b"deprecated warning\n" * 1000)
             kwargs["stdout"].write(
                 b"failed to build outbound config with tag sub-2 > "
                 b"vless without TLS or other encryption is prohibited"

@@ -309,8 +309,10 @@ class XrayProxy:
             return ""
         try:
             self._log_handle.flush()
-            self._log_handle.seek(0)
-            return self._log_handle.read(6000).decode("utf-8", errors="replace").strip()
+            self._log_handle.seek(0, os.SEEK_END)
+            end = self._log_handle.tell()
+            self._log_handle.seek(max(0, end - 12000))
+            return self._log_handle.read().decode("utf-8", errors="replace").strip()
         except OSError:
             return ""
 
@@ -599,8 +601,10 @@ class SubscriptionProxy:
             return ""
         try:
             self._log_handle.flush()
-            self._log_handle.seek(0)
-            return self._log_handle.read(6000).decode("utf-8", errors="replace").strip()
+            self._log_handle.seek(0, os.SEEK_END)
+            end = self._log_handle.tell()
+            self._log_handle.seek(max(0, end - 12000))
+            return self._log_handle.read().decode("utf-8", errors="replace").strip()
         except OSError:
             return ""
 
